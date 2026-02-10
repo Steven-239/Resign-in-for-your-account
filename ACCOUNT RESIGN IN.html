@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SYSTEM BREACH! (Simulation)</title>
+<style>
+  :root{
+    --bg:#000;
+    --fg:#00ff66;         /* lime-ish */
+    --warn:#ff3333;       /* warning red */
+    --warn-dim:#330000;   /* dim red for flashing */
+    --info:#ffd54d;       /* yellow-ish */
+    --cyan:#37e6ff;
+    --white:#ddd;
+  }
+  html,body{
+    margin:0; padding:0; height:100%; background:var(--bg); color:var(--fg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", Courier, monospace;
+    cursor: default;
+  }
+  .root {
+    position:fixed; inset:0; display:flex; flex-direction:column; background:var(--bg);
+  }
+  /* Start overlay */
+  .start-overlay {
+    position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+    background:rgba(0,0,0,.9); z-index:10;
+  }
+  .start-card{
+    text-align:center; color:var(--white);
+    border:1px solid #0f0; padding:24px 28px; border-radius:8px;
+    box-shadow:0 0 24px rgba(0,255,102,.35), inset 0 0 24px rgba(0,255,102,.15);
+  }
+  .start-btn{
+    margin-top:14px; font-size:16px; padding:10px 18px; border:1px solid #0f0; background:#001a00; color:#0f0;
+    cursor:pointer; border-radius:6px;
+  }
+  .start-btn:hover{ box-shadow:0 0 12px rgba(0,255,102,.4); }
+
+  /* Top sections */
+  .header { text-align:center; font-size:40px; font-weight:700; color:#00ff00; margin-top:18px; }
+  .msg    { text-align:center; white-space:pre-line; color:var(--white); font-size:18px; margin-top:8px; }
+  .count  { text-align:center; font-size:26px; font-weight:700; color:var(--warn); margin-top:10px; }
+  .info   { text-align:center; font-size:18px; color:var(--info); margin-top:10px; }
+  .pwd    { text-align:center; font-size:22px; color:var(--cyan); margin:12px 0 8px; }
+
+  /* Code stream area (fills remaining space) */
+  .code-wrap {
+    position:relative;
+    flex:1 1 auto;
+    display:flex;
+    align-items:stretch;
+    justify-content:stretch;
+    margin:0; padding:0;
+    overflow:hidden;      /* hide any overflow so it looks tight to edges */
+    border-top:1px solid #0b2;
+  }
+  .code {
+    flex:1 1 auto;
+    margin:0; padding:0;
+    color:var(--fg);
+    background:transparent;
+    white-space:pre;      /* keep as one long line per entry */
+    font-size:14px;
+    line-height:1.15;
+    padding:0 2px 6px 2px; /* tiny side padding to avoid accidental scrollbar */
+    overflow:auto;         /* allow vertical scroll if needed */
+  }
+  /* Simulated black screen */
+  .blackout {
+    position:fixed; inset:0; background:#000; color:var(--warn); display:none;
+    align-items:center; justify-content:center; text-align:center; z-index:20;
+  }
+  .blackout.hidden-cursor { cursor:none; }
+  .blackout h1 {
+    font-size:52px; font-weight:800; margin:0 12px;
+    text-shadow:0 0 20px rgba(255,0,0,.4);
+  }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+  <div class="root" id="app">
+    <div class="start-overlay" id="start">
+      <div class="start-card">
+        <div style="font-size:20px;margin-bottom:10px;color:#0f0;">Hacker Simulation (Safe)</div>
+        <div>Click the button below to start the simulation in fullscreen.<br/>Press <b>Ctrl</b> at any time to exit.</div>
+        <button class="start-btn" id="btnStart">Start Simulation</button>
+      </div>
+    </div>
+
+    <div class="header" id="hdr">YOUR SYSTEM HAS BEEN COMPROMISED!</div>
+    <div class="msg" id="mainMsg">
+      Your desktop files are being archived and uploaded to Cloud Share.
+      In 15 seconds, files will be copied.
+      All browsing and chat history will be uploaded.
+    </div>
+    <div class="count" id="countdown">Time left: 15 seconds</div>
+    <div class="info" id="info">IP Address: 192.168.45.123 | Location: Seremban, Malaysia</div>
+    <div class="pwd" id="pwd">Cracking admin password: [........]</div>
+
+    <div class="code-wrap">
+      <!-- We use a single pre element as the stream sink -->
+      <pre class="code" id="codeStream"></pre>
+    </div>
+
+    <!-- Simulated black screen -->
+    <div class="blackout" id="blackout">
+      <h1 id="blackText">SYSTEM LOCKED!<br/>Press CTRL to exit simulation.</h1>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const app        = document.getElementById('app');
+  const startLayer = document.getElementById('start');
+  const btnStart   = document.getElementById('btnStart');
+
+  const countdownEl= document.getElementById('countdown');
+  const pwdEl      = document.getElementById('pwd');
+  const codeStream = document.getElementById('codeStream');
+  const blackout   = document.getElementById('blackout');
+  const blackText  = document.getElementById('blackText');
+
+  // --- Global flags / timers
+  let running = false;
+  let codeTimer = null;
+  let countTimer = null;
+  let flashTimer = null;
+  let crackTimer = null;
+
+  // ======= Utility: request fullscreen when user clicks Start =======
+  async function goFullscreen() {
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      try { await el.requestFullscreen(); } catch(e) { /* ignored */ }
+    }
+  }
+
+  // ======= Compute how many characters fit per line (auto widen) =======
+  let cols = 120; // fallback
+  function computeCols() {
+    // Create measuring span with same font as .code
+    const probe = document.createElement('span');
+    probe.style.visibility = 'hidden';
+    probe.style.position = 'absolute';
+    probe.style.whiteSpace = 'pre';
+    probe.style.fontFamily = window.getComputedStyle(codeStream).fontFamily;
+    probe.style.fontSize   = window.getComputedStyle(codeStream).fontSize;
+    probe.textContent = '0'; // monospace width
+    document.body.appendChild(probe);
+    const charPx = Math.max(1, probe.getBoundingClientRect().width);
+    document.body.removeChild(probe);
+
+    const wrapWidth = codeStream.clientWidth || window.innerWidth;
+    const nextCols = Math.max(40, Math.floor(wrapWidth / charPx));
+    cols = nextCols;
+  }
+  computeCols();
+  window.addEventListener('resize', computeCols);
+
+  // ======= Code stream generator =======
+  const charset = "01ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  function randomLine(n) {
+    let out = '';
+    for (let i=0;i<n;i++){
+      out += charset[Math.floor(Math.random()*charset.length)];
+    }
+    return out;
+  }
+  function startCodeStream(){
+    stopCodeStream();
+    const tick = () => {
+      if (!running) return;
+      const line = randomLine(cols);
+      codeStream.textContent += line + "\n";
+      // Keep last ~600 lines at most (avoid huge DOM)
+      const lines = codeStream.textContent.split("\n");
+      if (lines.length > 600) codeStream.textContent = lines.slice(-400).join("\n");
+      codeStream.scrollTop = codeStream.scrollHeight;
+      codeTimer = setTimeout(tick, 50);
+    };
+    tick();
+  }
+  function stopCodeStream(){
+    if (codeTimer) { clearTimeout(codeTimer); codeTimer = null; }
+  }
+
+  // ======= Countdown (15s + flashing red) =======
+  function startCountdown() {
+    stopCountdown();
+    let timeLeft = 15;
+    let on = true;
+    const step = () => {
+      if (!running) return;
+      countdownEl.style.color = on ? 'var(--warn)' : 'var(--warn-dim)';
+      countdownEl.textContent = `Time left: ${timeLeft} seconds`;
+      on = !on;
+      if (timeLeft-- <= 0) {
+        // After countdown: go to blackout screen
+        toBlackout();
+        return;
+      }
+      countTimer = setTimeout(step, 1000);
+    };
+    step();
+  }
+  function stopCountdown() {
+    if (countTimer) { clearTimeout(countTimer); countTimer = null; }
+  }
+
+  // ======= Password cracking animation =======
+  function startCrack(){
+    stopCrack();
+    const target = "ADMIN123";
+    let idx = 0;
+    const tick = () => {
+      if (!running) return;
+      const visible = target.slice(0, idx).padEnd(target.length, '.');
+      pwdEl.textContent = `Cracking admin password: [${visible}]`;
+      idx++;
+      if (idx > target.length){
+        pwdEl.textContent = `Password cracked: [${target}]`;
+        return;
+      }
+      crackTimer = setTimeout(tick, 500);
+    };
+    tick();
+  }
+  function stopCrack(){
+    if (crackTimer) { clearTimeout(crackTimer); crackTimer = null; }
+  }
+
+  // ======= Blackout screen (hide cursor + flashing red text) =======
+  function toBlackout(){
+    // Stop other animations
+    stopCountdown(); stopCrack(); stopCodeStream();
+
+    // Hide everything except blackout (视觉上等同黑屏)
+    blackout.style.display = 'flex';
+    blackout.classList.add('hidden-cursor'); // hide cursor
+
+    // Flashing text
+    let on = true;
+    function flash(){
+      if (!running) return;
+      blackText.style.color = on ? 'var(--warn)' : 'black';
+      on = !on;
+      flashTimer = setTimeout(flash, 500);
+    }
+    flash();
+  }
+  function leaveBlackout(){
+    blackout.style.display = 'none';
+    blackout.classList.remove('hidden-cursor');
+    if (flashTimer) { clearTimeout(flashTimer); flashTimer = null; }
+  }
+
+  // ======= Start / Stop =======
+  function startSim(){
+    running = true;
+    startLayer.classList.add('hidden');
+    computeCols();
+    startCodeStream();
+    startCountdown();
+    startCrack();
+  }
+  function stopSim(){
+    running = false;
+    stopCountdown(); stopCodeStream(); stopCrack();
+    leaveBlackout();
+    // Exit fullscreen if any
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(()=>{});
+    }
+    // Show start overlay again
+    startLayer.classList.remove('hidden');
+  }
+
+  // ======= Key handling: block all keys except Ctrl =======
+  window.addEventListener('keydown', (e)=>{
+    // If user presses only Ctrl (no other key), we treat as exit
+    if (e.key === 'Control') {
+      // Exit simulation
+      stopSim();
+      return;
+    }
+    // Otherwise prevent any key effect while running
+    if (running) {
+      e.preventDefault();
+      e.stopPropagation();
+      return false;
+    }
+  }, {capture:true});
+
+  // ======= Start button =======
+  btnStart.addEventListener('click', async ()=>{
+    await goFullscreen();
+    startSim();
+  });
+
+})();
+</script>
+</body>
+</html>
